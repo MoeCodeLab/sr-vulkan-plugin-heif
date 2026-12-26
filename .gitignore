@@ -1,0 +1,11 @@
+build/
+build_win/
+build_linux/
+build_mac/
+dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+sr_vulkan_plugin_heif/_libs/
+sr_vulkan_plugin_heif/licenses/
+.pytest_cache/
