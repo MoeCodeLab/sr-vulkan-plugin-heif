@@ -1,0 +1,34 @@
+include LICENSE
+include README.md
+include CMakeLists.txt
+include pyproject.toml
+include setup.py
+include build.sh
+include build_mac.sh
+include build.ps1
+include README_EN.md
+include build_capi_*.sh
+include build_capi_*.ps1
+include build_python_*.ps1
+include build_python_*.sh
+include build_python_android.py
+include setup2.py
+include sr_vulkan_plugin_heif/py.typed
+
+recursive-include cmake *
+recursive-include THIRD_PARTY_LICENSES *
+recursive-include tests *
+recursive-include third_party/libde265 *
+recursive-include third_party/libheif *
+
+prune sr_vulkan_plugin_heif/_libs
+prune sr_vulkan_plugin_heif/licenses
+prune build
+prune build_win
+prune build_linux
+prune build_mac
+prune dist
+prune third_party/libde265/.github
+prune third_party/libheif/.github
+
+global-exclude .git .gitmodules .gitignore .gitattributes *.pyc *.pyo __pycache__ .DS_Store

@@ -2,6 +2,9 @@ build/
 build_win/
 build_linux/
 build_mac/
+build_mac_*/
+build_android_*/
+sr-vulkan-plugin-heif-v*/
 dist/
 *.egg-info/
 __pycache__/

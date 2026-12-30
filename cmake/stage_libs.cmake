@@ -1,94 +1,51 @@
-file(MAKE_DIRECTORY "${SR_HEIF_STAGE_DIR}")
-file(MAKE_DIRECTORY "${SR_HEIF_LICENSE_STAGE_DIR}")
+cmake_minimum_required(VERSION 3.16.3)
+file(MAKE_DIRECTORY "${SR_HEIF_STAGE_DIR}" "${SR_HEIF_LICENSE_STAGE_DIR}")
 
-# Clean previous staged libraries to prevent stale artifacts
-file(GLOB _OLD_LIBS "${SR_HEIF_STAGE_DIR}/*")
-if(_OLD_LIBS)
-    file(REMOVE ${_OLD_LIBS})
-endif()
+# Keep only runtime names, dereferencing any development symlinks. Avoid
+# removing unrelated files from a caller-supplied staging directory.
+function(stage_library relative_path)
+    get_filename_component(name "${relative_path}" NAME)
+    get_filename_component(source "${SR_HEIF_INSTALL_DIR}/${relative_path}" REALPATH)
+    if(NOT EXISTS "${source}")
+        message(FATAL_ERROR "Missing ${relative_path} in ${SR_HEIF_INSTALL_DIR}")
+    endif()
+    configure_file("${source}" "${SR_HEIF_STAGE_DIR}/${name}" COPYONLY)
+endfunction()
 
-if(WIN32)
-    file(GLOB _RUNTIME_LIBS
-        "${SR_HEIF_INSTALL_DIR}/bin/*heif*.dll"
-        "${SR_HEIF_INSTALL_DIR}/bin/*de265*.dll"
-        "${SR_HEIF_INSTALL_DIR}/lib/*heif*.dll"
-        "${SR_HEIF_INSTALL_DIR}/lib/*de265*.dll"
-    )
-elseif(APPLE)
-    file(GLOB _RUNTIME_LIBS
-        "${SR_HEIF_INSTALL_DIR}/lib/libheif*.dylib"
-        "${SR_HEIF_INSTALL_DIR}/lib/libde265*.dylib"
-    )
+if(SR_HEIF_TARGET STREQUAL "Windows")
+    stage_library(bin/heif.dll)
+    stage_library(bin/libde265.dll)
+elseif(SR_HEIF_TARGET STREQUAL "Android")
+    stage_library(lib/libheif.so)
+    stage_library(lib/libde265.so)
+    if(SR_HEIF_READELF AND EXISTS "${SR_HEIF_READELF}")
+        execute_process(COMMAND "${SR_HEIF_READELF}" -d "${SR_HEIF_STAGE_DIR}/libheif.so"
+                        OUTPUT_VARIABLE deps RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0 OR NOT deps MATCHES "NEEDED[^\n]*\\[libde265\\.so\\]")
+            message(FATAL_ERROR "Android libheif must depend on unversioned libde265.so")
+        endif()
+    endif()
+elseif(SR_HEIF_TARGET STREQUAL "iOS")
+    foreach(name IN ITEMS heif de265)
+        set(framework "${SR_HEIF_INSTALL_DIR}/Library/Frameworks/${name}.framework")
+        if(NOT EXISTS "${framework}/${name}")
+            message(FATAL_ERROR "Missing iOS framework: ${framework}")
+        endif()
+        file(COPY "${framework}" DESTINATION "${SR_HEIF_STAGE_DIR}")
+    endforeach()
+elseif(SR_HEIF_TARGET STREQUAL "Darwin")
+    stage_library(lib/libheif.1.dylib)
+    stage_library(lib/libde265.0.dylib)
 else()
-    file(GLOB _RUNTIME_LIBS
-        "${SR_HEIF_INSTALL_DIR}/lib/libheif.so*"
-        "${SR_HEIF_INSTALL_DIR}/lib/libde265.so*"
-    )
+    stage_library(lib/libheif.so.1)
+    stage_library(lib/libde265.so.0)
 endif()
 
-if(NOT _RUNTIME_LIBS)
-    message(FATAL_ERROR "No libheif/libde265 runtime shared libraries found under ${SR_HEIF_INSTALL_DIR}")
-endif()
-
-foreach(_LIB IN LISTS _RUNTIME_LIBS)
-    get_filename_component(_NAME "${_LIB}" NAME)
-    # On Unix, resolve symlink targets into real files for portable wheels,
-    # keeping SONAME entries (e.g. libheif.so.1 / libde265.so.0 / libheif.1.dylib).
-    if(IS_SYMLINK "${_LIB}")
-        get_filename_component(_REAL "${_LIB}" REALPATH)
-        # Skip unversioned dev symlinks if a versioned SONAME is also present, keep primary loader names
-        if(APPLE)
-            if(_NAME MATCHES "^lib(heif|de265)(\\.[0-9]+)?\\.dylib$")
-                file(COPY_FILE "${_REAL}" "${SR_HEIF_STAGE_DIR}/${_NAME}")
-            endif()
-        elseif(UNIX)
-            if(_NAME MATCHES "^lib(heif|de265)\\.so(\\.[0-9]+)?$")
-                file(COPY_FILE "${_REAL}" "${SR_HEIF_STAGE_DIR}/${_NAME}")
-            endif()
-        else()
-            file(COPY_FILE "${_REAL}" "${SR_HEIF_STAGE_DIR}/${_NAME}")
-        endif()
-    else()
-        if(WIN32)
-            file(COPY_FILE "${_LIB}" "${SR_HEIF_STAGE_DIR}/${_NAME}")
-        elseif(APPLE)
-            if(_NAME MATCHES "^lib(heif|de265)(\\.[0-9]+)?\\.dylib$")
-                file(COPY_FILE "${_LIB}" "${SR_HEIF_STAGE_DIR}/${_NAME}")
-            endif()
-        else()
-            if(_NAME MATCHES "^lib(heif|de265)\\.so(\\.[0-9]+)?$")
-                file(COPY_FILE "${_LIB}" "${SR_HEIF_STAGE_DIR}/${_NAME}")
-            endif()
-        endif()
-    endif()
+foreach(name IN ITEMS LGPL-3.0.txt NOTICE.md)
+    configure_file("${SR_HEIF_SOURCE_DIR}/THIRD_PARTY_LICENSES/${name}"
+                   "${SR_HEIF_LICENSE_STAGE_DIR}/${name}" COPYONLY)
 endforeach()
-
-# On macOS, ensure libheif references @loader_path/libde265... via install_name_tool if available
-if(APPLE)
-    find_program(_INSTALL_NAME_TOOL install_name_tool)
-    find_program(_OTOOL otool)
-    if(_INSTALL_NAME_TOOL AND _OTOOL)
-        file(GLOB _MAC_DYLIBS "${SR_HEIF_STAGE_DIR}/*.dylib")
-        foreach(_DYLIB IN LISTS _MAC_DYLIBS)
-            get_filename_component(_DNAME "${_DYLIB}" NAME)
-            execute_process(COMMAND "${_INSTALL_NAME_TOOL}" -id "@loader_path/${_DNAME}" "${_DYLIB}" RESULT_VARIABLE _RES ERROR_QUIET)
-            execute_process(COMMAND "${_OTOOL}" -L "${_DYLIB}" OUTPUT_VARIABLE _DEPS ERROR_QUIET)
-            string(REGEX MATCHALL "[^\t\r\n ]*libde265[^\t\r\n ]*\\.dylib" _DE265_REFS "${_DEPS}")
-            foreach(_REF IN LISTS _DE265_REFS)
-                get_filename_component(_REF_NAME "${_REF}" NAME)
-                if(EXISTS "${SR_HEIF_STAGE_DIR}/${_REF_NAME}")
-                    execute_process(COMMAND "${_INSTALL_NAME_TOOL}" -change "${_REF}" "@loader_path/${_REF_NAME}" "${_DYLIB}" ERROR_QUIET)
-                endif()
-            endforeach()
-        endforeach()
-    endif()
-endif()
-
-# Stage LGPL-3.0 license text & attribution notice inside the wheel
-if(EXISTS "${SR_HEIF_SOURCE_DIR}/third_party/libheif/COPYING")
-    file(COPY_FILE "${SR_HEIF_SOURCE_DIR}/third_party/libheif/COPYING" "${SR_HEIF_LICENSE_STAGE_DIR}/LGPL-3.0.txt")
-    file(COPY_FILE "${SR_HEIF_SOURCE_DIR}/third_party/libheif/COPYING" "${SR_HEIF_SOURCE_DIR}/THIRD_PARTY_LICENSES/LGPL-3.0.txt")
-endif()
-if(EXISTS "${SR_HEIF_SOURCE_DIR}/THIRD_PARTY_LICENSES/NOTICE.md")
-    file(COPY_FILE "${SR_HEIF_SOURCE_DIR}/THIRD_PARTY_LICENSES/NOTICE.md" "${SR_HEIF_LICENSE_STAGE_DIR}/NOTICE.md")
-endif()
+configure_file("${SR_HEIF_SOURCE_DIR}/third_party/libde265/COPYING"
+               "${SR_HEIF_LICENSE_STAGE_DIR}/COPYING-libde265.txt" COPYONLY)
+configure_file("${SR_HEIF_SOURCE_DIR}/LICENSE" "${SR_HEIF_LICENSE_STAGE_DIR}/LICENSE" COPYONLY)
+file(WRITE "${SR_HEIF_LICENSE_STAGE_DIR}/version.txt" "${SR_HEIF_VERSION}\n")

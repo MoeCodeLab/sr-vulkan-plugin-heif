@@ -9,9 +9,12 @@ import setuptools
 from setuptools.command.build_py import build_py
 
 try:
-    from wheel.bdist_wheel import bdist_wheel as _bdist_wheel
+    from setuptools.command.bdist_wheel import bdist_wheel as _bdist_wheel
 except ImportError:
-    _bdist_wheel = None
+    try:
+        from wheel.bdist_wheel import bdist_wheel as _bdist_wheel
+    except ImportError:
+        _bdist_wheel = None
 
 VERSION = "1.0.0"
 ROOT_DIR = pathlib.Path(__file__).resolve().parent
@@ -52,6 +55,8 @@ def _has_staged_libs() -> bool:
 
 
 def _build_native_libs() -> None:
+    if os.environ.get("SR_HEIF_PREBUILT_ONLY") == "1":
+        return
     if os.environ.get("SR_HEIF_SKIP_CMAKE") == "1" and _has_staged_libs():
         return
 
@@ -79,6 +84,9 @@ def _build_native_libs() -> None:
 class BuildPyWithNativeLibs(build_py):
     def run(self):
         _build_native_libs()
+        # Refresh cached data_files so newly staged _libs/* and licenses/* are always picked up.
+        if "data_files" in self.__dict__:
+            del self.__dict__["data_files"]
         super().run()
 
 
@@ -119,7 +127,7 @@ setuptools.setup(
     long_description_content_type="text/markdown",
     url="https://github.com/MoeCodeLab/sr-vulkan-plugin-heif",
     packages=["sr_vulkan_plugin_heif"],
-    include_package_data=True,
+    include_package_data=False,
     package_data={
         "sr_vulkan_plugin_heif": [
             "py.typed",
